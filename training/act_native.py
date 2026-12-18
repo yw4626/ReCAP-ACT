@@ -1,10 +1,24 @@
 """Native SB3 implementation and matched alarm replay without modifying existing ReCAP."""
-import copy,random,time,os
-from concurrent.futures import ProcessPoolExecutor
+import copy
 from act_run import *
-from six_run import setup,directory
-from six_methods import Rollouts,update_library
-from six_accounts import bounds
+
+def bounds(name):
+    return (0.,1.) if name=='DOW30' else (-10.,10.)
+
+
+class Rollouts(tr.MarketRollouts):
+    def __init__(self, market, name, context):
+        super().__init__(market,25)
+        self.action_space = tr.spaces.Box(*bounds(name),(self.assets,),dtype=np.float32)
+
+
+@torch.no_grad()
+def update_library(market,name,alarm,base,bank,gate,vector,mass,c):
+    event = tr.insert(bank,vector,1e-4,c['norm'],mass)
+    if event != 'append':
+        gate.resize(len(bank))
+    return dict(event=event)
+
 
 class Fusion(nn.Module):
     def __init__(self,old,fresh,method):
@@ -110,47 +124,6 @@ def forward(name,m,base,lib,context,hist,period,gate,vec,held):
     for i in range(len(period.dates)-1):
         obs=torch.tensor([[*held,i]],dtype=torch.float32)
         alloc=actor(obs).clamp(*bounds(name)).softmax(-1)[0].double().numpy()
-        growth,held=tr.settle(held,alloc,np.r_[1.,period.prices[i+1]/period.prices[i]])
+        growth,held=tr.settle(held,alloc,np.r_[1.,period.relatives[i]])
         result.append(np.log(growth))
     return np.mean(result)*10000,event['event'],np.sum(result)*10000,len(result)
-
-def benchmark(seed,name='COMMODITY_ETF',which=(1,27,52)):
-    torch.set_num_threads(1)
-    job=('formal',name,seed,'control',1)
-    m,split,_,base,std,lib,gate,c,spec=setup(job,True)
-    directory0=directory(job)
-    out=OUT/'native' if name=='COMMODITY_ETF' else OUT/'native_other'/name
-    out.mkdir(exist_ok=True,parents=True)
-    for j,alarm in enumerate(spec['alarms']):
-        ck=torch.load(directory0/f'stage_{j:03d}.pt',weights_only=True)
-        path=out/f's{seed}_stage{j+1}.csv'
-        if j in which and not path.is_file():
-            history=m.period(prev,alarm+1)
-            period=m.period(alarm+1,spec['alarms'][j+1]+2)
-            rows=[]
-            rng=random.Random(517*seed+j)
-            order=METHODS.copy();rng.shuffle(order)
-            for method in order:
-                expanded=copy.deepcopy(gate);expanded.expand_output(len(lib)+1)
-                actor=tr.MixedActor(history,base.state_dict(),lib,expanded,True)
-                tic=time.perf_counter();cpu=time.process_time()
-                logs,checks,final=fit_native(history,actor,10000,seed+1+j,std,name,method,prior)
-                elapsed=time.perf_counter()-tic;cpu=time.process_time()-cpu
-                assert set(final)==set(prior)
-                for line,(gt,vec),base_row in zip(logs,checks,ck['metrics']['rollouts']):
-                    bp,event,tot,n=forward(name,m,base,lib,c,history,period,gt,vec,ck['held'].numpy())
-                    error=abs(base_row['value_loss']-line['vloss']) if method=='reset' else None
-                    if method=='reset':assert error<1e-7,error
-                    rows.append(dict(seed=seed,stage=j+1,method=method,**line,forward_bp=bp,decision=event,log_bp=tot,
-                                 days=n,seconds=elapsed,cpu_s=cpu,original_loss_error=error))
-            pd.DataFrame(rows).to_csv(path,index=False)
-            print('native',name,seed,j+1,flush=True)
-        if j>=max(which):break
-        event=ck['event']
-        if event['event']=='append':lib.append(ck['update'])
-        elif event['event']=='merge':lib[event['index']]=ck['update']
-        assert len(lib)==event['size']
-        gate=tr.initial_gate(len(lib));gate.load_state_dict(ck['gate'])
-        prior=ck['critic'];prev=alarm
-if __name__=='__main__':
-    with ProcessPoolExecutor(2) as pool:list(pool.map(benchmark,range(10)))

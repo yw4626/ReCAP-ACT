@@ -8,9 +8,18 @@ import matplotlib.patches as patches
 from matplotlib.ticker import NullLocator
 import numpy as np
 import pandas as pd
+import argparse
+parser=argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--run',help='Plot a new training run after reproduce.py --run NAME')
+args=parser.parse_args()
 out=Path(__file__).resolve().parent
-tables=out/'reproduced'
+if args.run:
+    if not args.run.replace('_','').replace('-','').isalnum():
+        parser.error('Invalid run name')
+    out=out/'results'/args.run
+tables=out/('tables' if args.run else 'reproduced')
 data=out/'data'
+
 bud=np.array([1,2,5,10,20])
 ticks=['1k','2k','5k','10k','20k']
 x=np.log10(bud)
@@ -124,10 +133,14 @@ def draw():
     for xx,val,lo in zip(loc,D,DL):
         c.text(xx,lo-.032,('−%.3f'%abs(val)),va='top',ha='center',fontsize=7.7 if paper else 7.15,color=violet,fontweight='bold',bbox={'fc':'white','alpha':.82,'ec':'none','pad':.45})
     for h in (a,b,c):h.set_xlabel('Training transitions',color=ink,fontsize=8.55 if paper else 7.85,labelpad=1.75 if paper else 2.1)
-    assert round(100*(1-M['adaptive_kl'][0][2]/M['reset'][0][3]),1)==22.0
-    assert round(100*(1-K[-1,1]/K[-1,0]),1)==47.7
-    a.annotate('22.0% lower at 5k\nvs. ReCAP at 10k',xy=(2,M['adaptive_kl'][0][2]),xytext=(.52,9.9e-6),fontsize=7.45 if paper else 6.95,ha='center',va='center',color=navy,bbox=dict(fc='white',ec='none',pad=.4),linespacing=1.12,arrowprops=dict(arrowstyle='->',shrinkB=4,lw=.68,color=navy,connectionstyle='arc3,rad=.22'))
-    b.text(1.03,20.1,'At 20k, the penalty\nreduces KL by 47.7%',ha='center',va='center',color=navy,fontsize=7.95 if paper else 7.35,bbox=dict(fc='white',ec='none',pad=1.8),linespacing=1.17)
+    mse=100*(1-M['adaptive_kl'][0][2]/M['reset'][0][3])
+    drop=100*(1-K[-1,1]/K[-1,0])
+    if not args.run:
+        assert round(mse,1)==22.0 and round(drop,1)==47.7
+    direction='lower' if mse>=0 else 'higher'
+    action='reduces' if drop>=0 else 'raises'
+    a.annotate(f'{abs(mse):.1f}% {direction} at 5k\nvs. ReCAP at 10k',xy=(2,M['adaptive_kl'][0][2]),xytext=(.52,9.9e-6),fontsize=7.45 if paper else 6.95,ha='center',va='center',color=navy,bbox=dict(fc='white',ec='none',pad=.4),linespacing=1.12,arrowprops=dict(arrowstyle='->',shrinkB=4,lw=.68,color=navy,connectionstyle='arc3,rad=.22'))
+    b.text(1.03,20.1,f'At 20k, the penalty\n{action} KL by {abs(drop):.1f}%',ha='center',va='center',color=navy,fontsize=7.95 if paper else 7.35,bbox=dict(fc='white',ec='none',pad=1.8),linespacing=1.17)
     b.annotate('',xy=(4.26,K[4,1]),xytext=(4.26,K[4,0]),arrowprops=dict(arrowstyle='<->',lw=.8,color=navy,shrinkA=0,shrinkB=0))
     rule(1,12.5,485,12.5)
     label(243,5.7,'Small dots show individual seeds. Whiskers show 95% paired bootstrap intervals. Only the 10k checkpoint transfers.',7.85 if paper else 7.15,gray,False,'center')

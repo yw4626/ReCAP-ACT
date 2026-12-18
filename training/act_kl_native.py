@@ -2,7 +2,6 @@
 from act_native import *
 from act_kl_agent import normal_kl,penalty,TARGET
 PAIRS=['adaptive','adaptive_kl']
-ROOT=OUT.parent/'adaptive_kl_v1'
 class KLPPO(tr.PPO):
     def train(self):
         b=self.rollout_buffer
@@ -53,7 +52,7 @@ class KLPPO(tr.PPO):
             self.anchor=None
         assert len(vals)==80
         end=float(normal_kl(mu0,sd0,means(),p.log_std.detach()).mean())
-        
+
         log=self.logger.name_to_value
         actor=self.policy.mlp_extractor.policy_net
         self.records.append(dict(steps=self.num_timesteps,end_kl=end,above=float(np.mean(np.array(vals)>TARGET)),batch_exact=float(np.mean(vals)),adv_var=av,vloss=float(log['train/value_loss']),
@@ -93,57 +92,3 @@ def fit_native(history,actor,steps,seed,std,name,method,previous=None):
         x=torch.cat([obs[:,:-1],history.features[obs[:,-1].long()]],1)
         crit=crit.collapse(x)
     return model.records,model.checks,copy.deepcopy(crit.state_dict())
-
-def benchmark(seed,name='COMMODITY_ETF',which=(1,27,52)):
-    torch.set_num_threads(1)
-    job=('formal',name,seed,'control',1)
-    m,split,_,base,std,lib,gate,c,spec=setup(job,True)
-    directory0=directory(job)
-    out=ROOT/'native'/name
-    saved=pd.read_csv(OUT/'native_all.csv')
-    reference=saved[(saved.market==name)&(saved.seed==seed)&(saved.method=='adaptive')].set_index(['stage','steps'])
-    out.mkdir(exist_ok=True,parents=True)
-    for j,alarm in enumerate(spec['alarms']):
-        ck=torch.load(directory0/f'stage_{j:03d}.pt',weights_only=True)
-        path=out/f's{seed}_stage{j+1}.csv'
-        if j in which and not path.is_file():
-            history=m.period(prev,alarm+1)
-            period=m.period(alarm+1,spec['alarms'][j+1]+2)
-            rows=[]
-            rng=random.Random(517*seed+j)
-            order=PAIRS.copy();rng.shuffle(order)
-            for method in order:
-                expanded=copy.deepcopy(gate);expanded.expand_output(len(lib)+1)
-                actor=tr.MixedActor(history,base.state_dict(),lib,expanded,True)
-                tic=time.perf_counter();cpu=time.process_time()
-                logs,checks,final=fit_native(history,actor,10000,seed+1+j,std,name,method,prior)
-                elapsed=time.perf_counter()-tic;cpu=time.process_time()-cpu
-                assert set(final)==set(prior)
-                for line,(gt,vec),base_row in zip(logs,checks,ck['metrics']['rollouts']):
-                    bp,event,tot,n=forward(name,m,base,lib,c,history,period,gt,vec,ck['held'].numpy())
-                    error=None
-                    if method==PAIRS[0]:
-                        ref=reference.loc[j+1,line['steps']]
-                        error=max(abs(ref[k]-line[k]) for k in ('vloss','adv_var','alpha','kl','clip'))
-                        assert abs(ref.forward_bp-bp)<1e-6 and error<1e-7,(name,seed,j,ref.forward_bp,bp,error)
-                    rows.append(dict(seed=seed,stage=j+1,method=method,**line,forward_bp=bp,decision=event,log_bp=tot,
-                                 days=n,seconds=elapsed,cpu_s=cpu,M6_log_error=error,market=name))
-            pd.DataFrame(rows).to_csv(path,index=False)
-            print('native',name,seed,j+1,flush=True)
-        if j>=max(which):break
-        event=ck['event']
-        if event['event']=='append':lib.append(ck['update'])
-        elif event['event']=='merge':lib[event['index']]=ck['update']
-        assert len(lib)==event['size']
-        gate=tr.initial_gate(len(lib));gate.load_state_dict(ck['gate'])
-        prior=ck['critic'];prev=alarm
-
-def go(job):
-    benchmark(*job)
-if __name__=='__main__':
-    # Fixed 57 historical starts from act_native.py and act_other.py.
-    jobs=[(s,) for s in range(10)]
-    for m,count in [('NAS100',55),('DOW30',54),('NIKKEI30',49)]:
-        ids=np.rint(np.linspace(1,count-2,9)).astype(int)
-        jobs.extend((0,m,tuple(ids[j::3])) for j in range(3))
-    with ProcessPoolExecutor(3) as pool:list(pool.map(go,jobs))

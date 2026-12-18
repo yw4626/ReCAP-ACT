@@ -10,3 +10,4 @@ datasets/
 *.pth
 *.zip
 *.npz
+!inputs/*.npz

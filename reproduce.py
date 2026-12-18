@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parent
 DATA = ROOT / 'data'
 REF = ROOT / 'reference'
 T = ROOT / 'reproduced'
-T.mkdir(exist_ok=True)
+ARCHIVE = True
 M='adaptive_kl'
 CASES=['reset','hidden','full','fixed','inverse','adaptive','reset_kl','pilot_kl','oldpilot_kl','inverse_kl',M]
 
@@ -113,6 +113,8 @@ def audit():
     report = pd.DataFrame(rows)
     save(report, 'overview')
     print(report.round(5).to_string(index=False))
+    if not ARCHIVE:
+        return
     expected = pd.read_csv(REF/'historical.csv')
     for row in expected[expected.market=='all'].itertuples():
         v = report.set_index('method').loc[row.method]
@@ -199,8 +201,36 @@ def verify():
 if __name__=='__main__':
     if not __debug__:
         raise RuntimeError('Run without -O so that all validation checks are enabled.')
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--run', help='Analyze a new four-market run under results/')
+    args = parser.parse_args()
+    if args.run:
+        if not args.run.replace('_','').replace('-','').isalnum():
+            parser.error('Invalid run name')
+        ARCHIVE = False
+        DATA = ROOT/'results'/args.run/'data'
+        T = DATA.parent/'tables'
+        if not DATA.is_dir():
+            parser.error('Run the collect step first.')
+    T.mkdir(exist_ok=True)
     audit()
     probes()
     accounts()
     common_targets()
-    verify()
+    if ARCHIVE:
+        verify()
+    else:
+        # Quantify variation without treating different hardware or RNGs as an exact replay.
+        deltas = []
+        for name, keys in [('all_methods',['method']),('trading_pairs',['market','control','metric']),
+                           ('probe_summary',['method']),('common',['market','control'])]:
+            logged = pd.read_csv(REF/(name+'.csv')).set_index(keys)
+            new = pd.read_csv(T/(name+'.csv')).set_index(keys)
+            assert set(logged.index)==set(new.index)
+            for k in logged.select_dtypes('number'):
+                diff = (new[k]-logged[k]).abs()
+                assert new[k].isna().sort_index().equals(logged[k].isna().sort_index())
+                deltas.append(dict(table=name,metric=k,max_absolute_difference=diff.max()))
+        save(pd.DataFrame(deltas),'comparison_to_archive')
+        print('Retrained estimates and differences written to', T)

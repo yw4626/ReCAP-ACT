@@ -1,45 +1,10 @@
 """Independent tests of both the objective and the input/index alignment."""
+import torch  # Load PyTorch DLLs before NumPy on Windows.
 import numpy as np
-import torch
-from act_kl_agent import PairAgent, TARGET, normal_kl
+from act_kl_agent import PairAgent, TARGET, normal_kl, penalty
 from act_ppo import mix_weight
-def schedule(L,offset,n=80):
-    dd=(np.arange(n)[:,None]+np.arange(25)*L//25+offset)%L
-    return dd,dd==L-1,(dd[-1]+1)%L
-
-def groups(day,D,rng,epochs=10):
-    # Randomize within each date and interleave across mini-batches.
-    B=day.size//250
-    counts=np.bincount(day.ravel(),minlength=D)
-    cap=int(np.ceil(counts.max()/B))
-    ids=np.empty((epochs,B,250),dtype=np.int64)
-    a=day.ravel()
-    for i in range(epochs):
-        order=np.argsort(rng.random(a.size)+a)
-        ids[i]=order.reshape(250,B).T
-    ids=ids.reshape(-1,250)
-    ix=a[ids]
-    rank=np.arange(250)[None,:]
-    first=np.where(np.diff(ix,axis=1,prepend=-1)!=0,rank,0)
-    dst=ix*cap+rank-np.maximum.accumulate(first,axis=1)
-    z=np.full((len(ids),D*cap),-1,dtype=np.int64)
-    np.put_along_axis(z,dst,ids,axis=1)
-    return z.reshape(-1,D,cap)
-
-def packed(days,D,device):
-    # Build a dense table by day and a map back to rollout order.
-    d=days.flatten()
-    width=np.bincount(d).max()
-    order=np.argsort(d,kind='stable')
-    offset=np.arange(len(d))-np.searchsorted(d[order],d[order])
-    idx=np.zeros((D,width),dtype=np.int64)
-    idx[d[order],offset]=order
-    loc=np.empty(len(d),dtype=np.int64)
-    loc[order]=d[order]*width+offset
-    return torch.as_tensor(idx,device=device),torch.as_tensor(loc,device=device)
-
-
-from act_kl_agent import penalty
+from act_run import schedule, groups
+from act_kl_run import packed
 from torch.distributions import Independent,Normal,kl_divergence
 def run(device):
     torch.manual_seed(66)
@@ -96,4 +61,3 @@ if __name__=='__main__':
     torch.set_num_threads(1)
     run('cpu')
     if torch.cuda.is_available():run('cuda')
-

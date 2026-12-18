@@ -1,11 +1,8 @@
-"""Run on cached local ReCAP formal checkpoints. See act_protocol.md."""
-import time,sys,argparse,json,hashlib,os,gc
-from pathlib import Path
+"""Six reference methods sharing the freshly trained offline policy bank."""
 from act_ppo import *
 import pandas as pd
-from six_baseline import bank_path,inputs,tr,digest,replay,read
-OUT=Path(__file__).parent/'results'/'adaptive_critic_v1'
-NAMES=['COMMODITY_ETF','DOW30','NIKKEI30','NAS100']
+import panels as replay
+from panels import bank_path,inputs,tr,digest,read
 def tensor_pack(state):
     return [v.T.contiguous() if v.ndim==2 else v for v in state.values()]
 
@@ -37,10 +34,10 @@ class Runner:
         self.name,self.seeds,self.dev=name,seeds,device
         self.S=len(seeds);self.B=6*self.S
         self.rng=np.random.default_rng(12307)
-        self.prep=replay.input_data(name,'formal')
+        self.prep=replay.input_data(name)
         m,i,_=self.prep
         self.m=m
-        self.cuts=[i]+[t for t in tr.change_points(m.raw_signals) if i<t<len(m.dates)-2]
+        self.cuts=[i]+[t for t in m.changes if i<t<len(m.dates)-2]
         self.A=len(m.names)+1; self.F=m.features.shape[1]
         self.K=196
         self.net=None
@@ -58,8 +55,8 @@ class Runner:
         self.first=torch.zeros(self.B,K+1,F+1,64,device=self.dev)
         self.rest=torch.zeros(self.B,K+1,64*A*2+64*64+64+A,device=self.dev)
         for j,seed in enumerate(self.seeds):
-            m,_,_,base,std,path=inputs('formal',self.name,seed,self.prep)
-            root=bank_path('formal',self.name,seed)
+            m,_,_,base,std,path=inputs(self.name,seed,self.prep)
+            root=bank_path(self.name,seed)
             key=digest(root/'bank.pt')
             assert key==read(root/'ready.json')['bank']
             x=torch.load(root/'bank.pt',weights_only=True)
@@ -98,7 +95,7 @@ class Runner:
         L=t1-t0; a=self.getnet(L)
         a.signal[:L].copy_(self.m.signals[t0:t1])
         a.features[:L].copy_(self.m.features[t0:t1])
-        a.rel[:L,1:].copy_(torch.tensor(self.m.prices[t0+1:t1+1]/self.m.prices[t0:t1]))
+        a.rel[:L,1:].copy_(torch.tensor(self.m.relatives[t0:t1]))
         return a,L
     @torch.no_grad()
     def setup(self,j):
@@ -280,32 +277,3 @@ class Runner:
             for i,v in enumerate(z):
                 records.append(dict(market=self.name,seed=self.seeds[i//6],stage=j+1,days=L,alarm=str(self.m.dates[self.cuts[j+1]])[:10],method=METHODS[i%6],steps=step,**dict(zip(cols,v))))
         return pd.DataFrame(records)
-def main(args):
-    torch.set_num_threads(1)
-    torch.backends.cuda.matmul.allow_tf32=False
-    for name in args.market:
-        start=time.monotonic()
-        task=Runner(name,list(range(args.start,args.start+args.seeds)),args.device)
-        err=task.check()
-        folder=OUT/args.tag/name/f's{args.start}_{args.seeds}'
-        folder.mkdir(exist_ok=True,parents=True)
-        conf=dict(args=vars(args),name=name,source=task.source,cuts=task.cuts,check=err,engine=digest(Path('act_ppo.py')),runner=digest(Path('act_run.py')),torch=torch.__version__)
-        (folder/'setup.json').write_text(json.dumps(conf,indent=1,default=int))
-        for j in range(min(len(task.cuts)-1,args.stages)):
-            now=time.monotonic()
-            z=task.train(j,args.limit)
-            z['seconds']=time.monotonic()-now
-            z.to_csv(folder/f'stage{j+1:03d}.csv',index=False)
-            print(name,j+1,len(task.cuts)-1,'time %.2f total %.2f mem %.2f'%(time.monotonic()-now,time.monotonic()-start,torch.cuda.max_memory_allocated()/1e9),flush=True)
-        del task;gc.collect();torch.cuda.empty_cache()
-if __name__=='__main__':
-    p=argparse.ArgumentParser()
-    p.add_argument('--market',nargs='+',default=NAMES)
-    p.add_argument('--seeds',type=int,default=10);p.add_argument('--start',type=int,default=0)
-    p.add_argument('--stages',type=int,default=100);p.add_argument('--limit',type=int,default=10,choices=[1,5,10])
-    p.add_argument('--tag',default='pilot')
-    p.add_argument('--device',default='cuda')
-    opt=p.parse_args()
-    if opt.device=='cuda':
-        with torch.cuda.stream(torch.cuda.Stream()):main(opt)
-    else: main(opt)

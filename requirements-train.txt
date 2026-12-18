@@ -1,0 +1,4 @@
+-r requirements.txt
+torch>=2.8,<3
+gymnasium==1.4.0
+stable-baselines3==2.9.2
