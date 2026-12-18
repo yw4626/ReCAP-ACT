@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env*
+.DS_Store
+reproduced/
+results/
+datasets/
+*.pt
+*.pth
+*.zip
+*.npz
