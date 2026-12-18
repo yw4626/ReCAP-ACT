@@ -6,11 +6,17 @@ How much of a critic should a PPO agent reuse after a regime change? ReCAP-ACT f
 
 This repository contains the [PPO implementation](training/act_ppo.py), [KL objective](training/act_kl_agent.py), [experiment logs](data/), [reference estimates](reference/) and [CPU reproduction script](reproduce.py). The analysis runs offline with the included logs. Full market retraining requires additional inputs described [below](#training-scope).
 
-![Critic prediction error, policy drift, and reward changes across five replay budgets](figures/budget_effects.png)
+## How ReCAP-ACT works
+
+[![ReCAP-ACT workflow from pretraining through PPO updates to evaluation in the next market regime](figures/overview.png)](figures/overview.pdf)
+
+**Figure 2.** Adaptive Critic Transfer (A) supplies the advantages used in the PPO actor update. The soft KL penalty (B) discourages large deviations from the rollout policy. The updated actor determines portfolio weights in the next regime.
 
 [Figure 1 · Critic transfer](figures/intro_transfer.pdf) · [Figure 2 · ReCAP-ACT architecture](figures/overview.pdf) · [Figure 3 · Replay budgets](figures/budget_effects.pdf)
 
 ## Findings
+
+![Critic prediction error, policy drift, and reward changes across five replay budgets](figures/budget_effects.png)
 
 | Comparison | Estimate | Paired 95% interval |
 |---|---:|---:|
@@ -61,7 +67,3 @@ The reset baseline is our local reproduction of [Pan et al., Regime-Adaptive Con
 [Critic protocol](training/act_protocol.md) · [KL protocol](training/act_kl_protocol.md) · [Paired runner](training/act_kl_run.py) · [Continuous evaluation](training/act_review.py)
 
 The core agent and synthetic tests run separately from the market pipeline. The original experiment runners in `training/` are integration source files. They depend on local market adapters (`six_baseline`, `six_run`, `six_methods`, `six_accounts`), prepared price panels, initial actors, policy banks and cached snapshots. Those inputs, daily holdings and third-party market feeds are excluded. The standalone analysis recomputes estimates from logged evaluations and per-account summaries. It does not replay the original trades or retrain the market models.
-
-## 中文复现说明
-
-在仓库根目录按上方命令安装依赖并运行 `reproduce.py`，可用 CPU 从实验记录重算 11 组方法的比较结果。运行 `figure3.py` 可生成论文图 3。表中的 `reset` 对应本机复现的 ReCAP，`adaptive_kl` 对应完整的 ReCAP-ACT。四市场平均结果支持价值预测样本效率和策略更新稳定性的改善。连续回测收益差的置信区间包含零，尚不能据此认定收益等价。
